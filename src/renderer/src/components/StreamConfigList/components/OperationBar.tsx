@@ -56,12 +56,13 @@ export default function OperationBar(props: OperationBarProps) {
     setDeleteDialogOpen(false)
   }
 
-  const handleStartRecord = async (isFirst = true) => {
-    isFirst &&
-      (await updateStreamConfig(
+  const handleStartRecord = async (isRetry = false) => {
+    if (!isRetry) {
+      await updateStreamConfig(
         { ...streamConfig, status: StreamStatus.PREPARING_TO_RECORD },
         streamConfig.id
-      ))
+      )
+    }
 
     const { code } = await window.api.startStreamRecord(JSON.stringify(streamConfig)).catch(() => {
       return { code: UNKNOWN_CODE }
@@ -76,15 +77,16 @@ export default function OperationBar(props: OperationBarProps) {
 
     if (code === SUCCESS_CODE) {
       await updateStreamConfig({ ...streamConfig, status: StreamStatus.RECORDING }, streamConfig.id)
+      const successMessage = isRetry ? t('error.stop_record.retry_success') : t('start_record')
       toast({
         title: streamConfig.title,
-        description: t('start_record')
+        description: successMessage
       })
       if (defaultSettingsConfig.xizhiKey) {
         useXizhiToPushNotification({
           key: defaultSettingsConfig.xizhiKey,
           title: streamConfig.title,
-          content: t('start_record')
+          content: successMessage
         })
       }
       return
@@ -93,10 +95,10 @@ export default function OperationBar(props: OperationBarProps) {
     if (code === CRAWLER_ERROR_CODE.NOT_URLS || code === UNKNOWN_CODE) {
       timer.current && clearTimeout(timer.current)
       timer.current = setTimeout(() => {
-        handleStartRecord(false)
+        handleStartRecord(true)
       }, 1000 * streamConfig.interval)
 
-      if (isFirst) {
+      if (!isRetry) {
         toast({
           title: streamConfig.title,
           description: t('error.start_record.not_urls')
@@ -115,7 +117,6 @@ export default function OperationBar(props: OperationBarProps) {
       return
     }
 
-    // 这里只会处理获取直播地址失败的情况，录制失败的处理在StreamConfigList组件中
     if (Object.values(FFMPEG_ERROR_CODE).includes(code)) {
       return
     }
@@ -137,11 +138,30 @@ export default function OperationBar(props: OperationBarProps) {
   }
 
   const handlePlayClick = () => {
+    handleStartRecord(false)
+  }
+
+  const handleRetryClick = () => {
     handleStartRecord(true)
   }
 
   const handlePauseClick = async () => {
-    await window.api.stopStreamRecord(streamConfig.id)
+    const currentStatus = useStreamConfigStore
+      .getState()
+      .streamConfigList.find((item) => item.id === streamConfig.id)?.status
+
+    if (currentStatus === StreamStatus.RETRYING) {
+      await updateStreamConfig(
+        { ...streamConfig, status: StreamStatus.NOT_STARTED },
+        streamConfig.id
+      )
+      toast({
+        title: streamConfig.title,
+        description: t('user_stop_record')
+      })
+    } else {
+      await window.api.stopStreamRecord(streamConfig.id)
+    }
     clearTimeout(timer.current)
   }
 
@@ -170,14 +190,17 @@ export default function OperationBar(props: OperationBarProps) {
   }
 
   useEffect(() => {
-    const handleRecordEndNotUserStop = async (id: string) => {
+    const handleRecordEndNotUserStop = async (id: string, retryCount?: number) => {
       if (id !== streamConfig.id) return
       if (timer.current) {
         clearTimeout(timer.current)
       }
+
+      const delay = retryCount ? Math.min(2000 * retryCount, 10000) : 2000
+
       timer.current = setTimeout(() => {
-        handlePlayClick()
-      }, 2000)
+        handleRetryClick()
+      }, delay)
     }
     emitter.on(RECORD_END_NOT_USER_STOP, handleRecordEndNotUserStop as any)
     return () => {
