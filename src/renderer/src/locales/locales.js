@@ -100,6 +100,7 @@ export default {
         monitoring: 'Monitoring',
         recording: 'Recording',
         video_format_conversion: 'Video Format Conversion',
+        retrying: 'Retrying',
         position_adjust: 'Position Adjust',
         move_top: 'Move Top',
         move_up: 'Move Up',
@@ -145,7 +146,13 @@ export default {
           current_line_error: 'Stop recording (current line error, try using another line)',
           timeout: 'Stop recording (request timed out, try using or changing the proxy)',
           resolution_change: 'Stop recording (resolution has changed)',
-          unknown_error: 'Unknown error'
+          unknown_error: 'Unknown error',
+          stream_disconnected: 'Stream disconnected',
+          network_error: 'Network error',
+          input_error: 'Failed to open stream input',
+          will_retry: 'Retrying ({{count}}/{{max}}). Reason: {{reason}}',
+          retry_exhausted: 'Recording stopped after {{max}} retries. Last error: {{reason}}',
+          retry_success: 'Recording resumed successfully after retry'
         }
       },
       app_update: {
@@ -256,6 +263,7 @@ export default {
         monitoring: '监控中',
         recording: '录制中',
         video_format_conversion: '视频格式转换中',
+        retrying: '重试中',
         position_adjust: '位置调整',
         move_top: '置顶',
         move_up: '上移',
@@ -299,7 +307,13 @@ export default {
           current_line_error: '停止录制(当前线路错误，尝试使用其他线路)',
           timeout: '停止录制(请求超时，尝试使用或者更换代理)',
           resolution_change: '停止录制(分辨率发生变化)',
-          unknown_error: '未知错误'
+          unknown_error: '未知错误',
+          stream_disconnected: '直播流已断开',
+          network_error: '网络错误',
+          input_error: '无法打开直播流',
+          will_retry: '正在重试 ({{count}}/{{max}})。原因: {{reason}}',
+          retry_exhausted: '已重试 {{max}} 次后停止录制。最后错误: {{reason}}',
+          retry_success: '重试后成功恢复录制'
         }
       },
       app_update: {

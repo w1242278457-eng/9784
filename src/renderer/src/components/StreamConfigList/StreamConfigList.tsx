@@ -20,10 +20,20 @@ import { useFfmpegProgressInfoStore } from '@/store/useFfmpegProgressInfoStore'
 import { StreamStatus, useXizhiToPushNotification } from '@renderer/lib/utils'
 import { useToast } from '@renderer/hooks/useToast'
 
-const unknownErrorRetryTimesMap: Record<string, number> = {}
+const retryInfoMap: Record<string, { count: number; lastError: string; lastErrorCode: number }> = {}
 
 const maxRetryTimes = 3
 const alreadyCallbackOneTimeSet = new Set()
+
+function isRetryableError(code: number): boolean {
+  return (
+    code === FFMPEG_ERROR_CODE.STREAM_DISCONNECTED ||
+    code === FFMPEG_ERROR_CODE.NETWORK_ERROR ||
+    code === FFMPEG_ERROR_CODE.TIME_OUT ||
+    code === FFMPEG_ERROR_CODE.INPUT_ERROR ||
+    code === UNKNOWN_CODE
+  )
+}
 
 export default function StreamConfigList() {
   const navSelectedStatus = useNavSelectedStatusStore((state) => state.navSelectedStatus)
@@ -114,40 +124,99 @@ export default function StreamConfigList() {
       // 第二次回调，删除当前title
       alreadyCallbackOneTimeSet.delete(id)
 
-      unknownErrorRetryTimesMap[id] = unknownErrorRetryTimesMap[id] || 0
-      unknownErrorRetryTimesMap[id] += 1
+      if (!retryInfoMap[id]) {
+        retryInfoMap[id] = { count: 0, lastError: '', lastErrorCode: 0 }
+      }
+
+      const retryInfo = retryInfoMap[id]
+      const shouldRetry = isRetryableError(code)
+      const isFatalError = isStopByResolutionChange || isStopByStreamEnd
 
       if (!message) {
         message = errorCodeToI18nMessage(code, 'error.stop_record.')
       }
 
-      toast({
-        title: streamConfig.title,
-        description: code === UNKNOWN_CODE ? t(message) + errMsg : t(message)
-      })
-      if (!isStopByUser && xiZhiKey) {
-        useXizhiToPushNotification({
-          key: xiZhiKey,
+      const errorMessage = code === UNKNOWN_CODE ? t(message) + (errMsg ? ` (${errMsg})` : '') : t(message)
+
+      if (shouldRetry) {
+        retryInfo.count += 1
+        retryInfo.lastError = errMsg || message
+        retryInfo.lastErrorCode = code
+
+        if (retryInfo.count <= maxRetryTimes) {
+          toast({
+            title: streamConfig.title,
+            description: t('error.stop_record.will_retry', {
+              count: retryInfo.count,
+              max: maxRetryTimes,
+              reason: errorMessage
+            })
+          })
+
+          await updateStreamConfig(
+            { ...streamConfig, status: StreamStatus.RETRYING },
+            streamConfig.id
+          )
+
+          if (xiZhiKey) {
+            useXizhiToPushNotification({
+              key: xiZhiKey,
+              title: streamConfig.title,
+              content: t('error.stop_record.will_retry', {
+                count: retryInfo.count,
+                max: maxRetryTimes,
+                reason: errorMessage
+              })
+            })
+          }
+
+          emitter.emit(RECORD_END_NOT_USER_STOP, streamConfig.id, retryInfo.count)
+          return
+        } else {
+          toast({
+            title: streamConfig.title,
+            description: t('error.stop_record.retry_exhausted', {
+              max: maxRetryTimes,
+              reason: errorMessage
+            }),
+            variant: 'destructive'
+          })
+
+          if (xiZhiKey) {
+            useXizhiToPushNotification({
+              key: xiZhiKey,
+              title: streamConfig.title,
+              content: t('error.stop_record.retry_exhausted', {
+                max: maxRetryTimes,
+                reason: errorMessage
+              })
+            })
+          }
+        }
+      } else {
+        toast({
           title: streamConfig.title,
-          content: code === UNKNOWN_CODE ? t(message) + '\n' + errMsg : t(message)
+          description: errorMessage,
+          variant: isStopByUser ? 'default' : 'destructive'
         })
+
+        if (!isStopByUser && xiZhiKey) {
+          useXizhiToPushNotification({
+            key: xiZhiKey,
+            title: streamConfig.title,
+            content: errorMessage
+          })
+        }
+      }
+
+      if (isStopByUser || isFatalError || retryInfo.count >= maxRetryTimes) {
+        retryInfoMap[id] = { count: 0, lastError: '', lastErrorCode: 0 }
       }
 
       await updateStreamConfig(
         { ...streamConfig, status: StreamStatus.NOT_STARTED },
         streamConfig.id
       )
-
-      if (isStopByUser || unknownErrorRetryTimesMap[id] >= maxRetryTimes) {
-        unknownErrorRetryTimesMap[id] = 0
-        return
-      }
-
-      if (isStopByResolutionChange || isStopByStreamEnd) {
-        unknownErrorRetryTimesMap[id] = 0
-      }
-
-      emitter.emit(RECORD_END_NOT_USER_STOP, streamConfig.id)
     })
   })
 

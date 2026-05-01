@@ -330,27 +330,59 @@ export async function recordStream(
       const errMsg = error.message
 
       log('record live error: ', errMsg)
-      writeLog(title, `Record Live Error: ${errMsg}`)
       const isResolutionChange = resolutionChangeSet.has(id)
-      // 清空数据
-      killRecordStreamFfmpegProcess(id)
 
       let errCode!: number
+      let detailedErrMsg = errMsg
 
       if (isResolutionChange) {
         errCode = FFMPEG_ERROR_CODE.RESOLUTION_CHANGE
-      } else if (errMsg !== KILL_MESSAGE) {
-        errCode = UNKNOWN_CODE
+        detailedErrMsg = 'Stream resolution changed, recording stopped'
+      } else if (errMsg === KILL_MESSAGE) {
+        errCode = FFMPEG_ERROR_CODE.USER_KILL_PROCESS
+        detailedErrMsg = 'Recording stopped by user'
+      } else {
+        const lowerErrMsg = errMsg.toLowerCase()
+
         if (errMsg.includes('Error opening input files: Operation timed out')) {
           errCode = FFMPEG_ERROR_CODE.TIME_OUT
+          detailedErrMsg = 'Stream connection timeout'
+        } else if (
+          lowerErrMsg.includes('connection') &&
+          (lowerErrMsg.includes('reset') || lowerErrMsg.includes('closed') || lowerErrMsg.includes('lost'))
+        ) {
+          errCode = FFMPEG_ERROR_CODE.STREAM_DISCONNECTED
+          detailedErrMsg = 'Stream disconnected: connection was reset or closed'
+        } else if (
+          lowerErrMsg.includes('network') ||
+          lowerErrMsg.includes('socket') ||
+          lowerErrMsg.includes('dns')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.NETWORK_ERROR
+          detailedErrMsg = 'Network error occurred during recording'
+        } else if (
+          lowerErrMsg.includes('input') ||
+          lowerErrMsg.includes('error opening') ||
+          lowerErrMsg.includes('cannot open')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.INPUT_ERROR
+          detailedErrMsg = 'Failed to open stream input'
+        } else {
+          errCode = UNKNOWN_CODE
+          detailedErrMsg = `Unknown error: ${errMsg}`
         }
-      } else {
-        errCode = FFMPEG_ERROR_CODE.USER_KILL_PROCESS
       }
 
-      cb?.(errCode, errMsg)
+      writeLog(
+        title,
+        `Record Live Error - Code: ${errCode}, Type: ${detailedErrMsg}, Original: ${errMsg}`
+      )
+
+      killRecordStreamFfmpegProcess(id)
+
+      cb?.(errCode, detailedErrMsg)
       await convert(convertSource, writeLog.bind(null, title), convertToMP4)
-      cb?.(errCode, errMsg)
+      cb?.(errCode, detailedErrMsg)
     })
     .save(output + FLV_FLAG)
   return p
