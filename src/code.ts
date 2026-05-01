@@ -24,7 +24,10 @@ export const FFMPEG_ERROR_CODE = {
   CURRENT_LINE_ERROR: 101,
   TIME_OUT: 102,
   MISS_DEP: 103,
-  RESOLUTION_CHANGE: 104
+  RESOLUTION_CHANGE: 104,
+  STREAM_DISCONNECTED: 105,
+  NETWORK_ERROR: 106,
+  INPUT_ERROR: 107
 }
 
 export const SUCCESS_CODE = 200
@@ -116,6 +119,15 @@ export const errorCodeToI18nMessage = (code: number, prefix: string) => {
       break
     case FFMPEG_ERROR_CODE.RESOLUTION_CHANGE:
       message += 'resolution_change'
+      break
+    case FFMPEG_ERROR_CODE.STREAM_DISCONNECTED:
+      message += 'stream_disconnected'
+      break
+    case FFMPEG_ERROR_CODE.NETWORK_ERROR:
+      message += 'network_error'
+      break
+    case FFMPEG_ERROR_CODE.INPUT_ERROR:
+      message += 'input_error'
       break
     default:
       message += 'unknown_error'

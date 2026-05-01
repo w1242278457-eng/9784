@@ -222,6 +222,8 @@ export async function recordStream(
     _resolve = resolve
   })
 
+  let isStarted = false
+
   const {
     liveUrls,
     line,
@@ -303,6 +305,7 @@ export async function recordStream(
 
       writeLog(title, `Record Live Start: ${args.join(' ')}`)
 
+      isStarted = true
       _resolve({
         code: SUCCESS_CODE
       })
@@ -330,27 +333,102 @@ export async function recordStream(
       const errMsg = error.message
 
       log('record live error: ', errMsg)
-      writeLog(title, `Record Live Error: ${errMsg}`)
       const isResolutionChange = resolutionChangeSet.has(id)
-      // 清空数据
-      killRecordStreamFfmpegProcess(id)
 
       let errCode!: number
+      let detailedErrMsg = errMsg
+      let errorCategory = ''
 
       if (isResolutionChange) {
         errCode = FFMPEG_ERROR_CODE.RESOLUTION_CHANGE
-      } else if (errMsg !== KILL_MESSAGE) {
-        errCode = UNKNOWN_CODE
+        errorCategory = 'resolution_change'
+        detailedErrMsg = 'Stream resolution changed, recording stopped'
+      } else if (errMsg === KILL_MESSAGE) {
+        errCode = FFMPEG_ERROR_CODE.USER_KILL_PROCESS
+        errorCategory = 'user_stop'
+        detailedErrMsg = 'Recording stopped by user'
+      } else {
+        const lowerErrMsg = errMsg.toLowerCase()
+
         if (errMsg.includes('Error opening input files: Operation timed out')) {
           errCode = FFMPEG_ERROR_CODE.TIME_OUT
+          errorCategory = 'timeout'
+          detailedErrMsg = 'Stream connection timeout'
+        } else if (
+          lowerErrMsg.includes('connection') &&
+          (lowerErrMsg.includes('reset') || lowerErrMsg.includes('closed') || lowerErrMsg.includes('lost'))
+        ) {
+          errCode = FFMPEG_ERROR_CODE.STREAM_DISCONNECTED
+          errorCategory = 'stream_disconnected'
+          detailedErrMsg = 'Stream disconnected: connection was reset or closed'
+        } else if (
+          lowerErrMsg.includes('network') ||
+          lowerErrMsg.includes('socket') ||
+          lowerErrMsg.includes('dns')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.NETWORK_ERROR
+          errorCategory = 'network_error'
+          detailedErrMsg = 'Network error occurred during recording'
+        } else if (
+          lowerErrMsg.includes('input/output error') ||
+          lowerErrMsg.includes('i/o error')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.STREAM_DISCONNECTED
+          errorCategory = 'stream_disconnected'
+          detailedErrMsg = 'Stream disconnected: I/O error while reading stream'
+        } else if (
+          lowerErrMsg.includes('error opening input files') ||
+          lowerErrMsg.includes('cannot open input') ||
+          lowerErrMsg.includes('no such file or directory') ||
+          lowerErrMsg.includes('invalid data found')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.INPUT_ERROR
+          errorCategory = 'invalid_stream_url'
+          detailedErrMsg = 'Stream URL is invalid or has expired'
+        } else if (
+          lowerErrMsg.includes('exited') ||
+          lowerErrMsg.includes('crashed') ||
+          lowerErrMsg.includes('segmentation fault') ||
+          lowerErrMsg.includes('signal')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.INPUT_ERROR
+          errorCategory = 'ffmpeg_exited'
+          detailedErrMsg = 'FFmpeg process exited unexpectedly'
+        } else if (
+          lowerErrMsg.includes('404') ||
+          lowerErrMsg.includes('403') ||
+          lowerErrMsg.includes('401') ||
+          lowerErrMsg.includes('500') ||
+          lowerErrMsg.includes('502') ||
+          lowerErrMsg.includes('503')
+        ) {
+          errCode = FFMPEG_ERROR_CODE.INPUT_ERROR
+          errorCategory = 'http_error'
+          detailedErrMsg = 'Stream returned HTTP error, URL may be invalid'
+        } else {
+          errCode = UNKNOWN_CODE
+          errorCategory = 'unknown'
+          detailedErrMsg = `Unknown error: ${errMsg}`
         }
-      } else {
-        errCode = FFMPEG_ERROR_CODE.USER_KILL_PROCESS
       }
 
-      cb?.(errCode, errMsg)
+      const startedStatus = isStarted ? 'was_recording' : 'not_started'
+      writeLog(
+        title,
+        `Record Live Error - Code: ${errCode}, Category: ${errorCategory}, Status: ${startedStatus}, Message: ${detailedErrMsg}, Original: ${errMsg}`
+      )
+
+      killRecordStreamFfmpegProcess(id)
+
+      cb?.(errCode, detailedErrMsg)
       await convert(convertSource, writeLog.bind(null, title), convertToMP4)
-      cb?.(errCode, errMsg)
+      cb?.(errCode, detailedErrMsg)
+
+      if (!isStarted && errCode !== FFMPEG_ERROR_CODE.USER_KILL_PROCESS) {
+        _resolve({
+          code: errCode
+        })
+      }
     })
     .save(output + FLV_FLAG)
   return p
